@@ -1,0 +1,16 @@
+# Sensitive connection & environment files
+supabase.txt
+**/supabase.txt
+.env
+.env.*
+
+# SQLite temporary journal files
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Python / OS / IDE noise
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
