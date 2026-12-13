@@ -1,24 +1,51 @@
 /**
- * Cart management, SQLite persistence, authoritative price recalculation,
+ * Cart management, authoritative price recalculation,
  * non-PII registration snapshot creation, and EmailJS trigger.
+ * Supports Supabase (when SUPABASE_CONFIG.enabled) or local SQLite (sql.js).
  */
 
 import { queryAll, queryOne, runWriteAndPersist } from '../db/sqlite-client.js';
+import {
+  isSupabaseEnabled,
+  getSessionId,
+  sbSelect,
+  sbInsert,
+  sbUpdate,
+  sbDelete,
+} from '../db/supabase-client.js';
 import { loadAndValidateItineraryByIds } from './flight-service.js';
 import { getTourDetail } from './tour-service.js';
 import { formatDateVN, getTodayVN } from './date-utils.js';
 import { sendRegistrationEmail } from './email-service.js';
 
+function parseMeta(val) {
+  if (val && typeof val === 'object') return val;
+  if (typeof val === 'string') {
+    try {
+      return JSON.parse(val || '{}');
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 export async function getCartItems() {
-  const rows = await queryAll('SELECT * FROM cart_items ORDER BY id DESC');
+  let rows;
+  if (isSupabaseEnabled()) {
+    const sid = getSessionId();
+    rows = await sbSelect('cart_items', {
+      select: '*',
+      session_id: `eq.${sid}`,
+      order: 'id.desc',
+    });
+  } else {
+    rows = await queryAll('SELECT * FROM cart_items ORDER BY id DESC');
+  }
+
   const nowMs = Date.now();
   return rows.map((row) => {
-    let meta = {};
-    try {
-      meta = JSON.parse(row.meta_json || '{}');
-    } catch {
-      meta = {};
-    }
+    const meta = parseMeta(row.meta_json);
     const isExpired = Number(row.earliest_dep_utc_ms) <= nowMs;
     return {
       ...row,
@@ -30,8 +57,51 @@ export async function getCartItems() {
 }
 
 export async function getCartCount() {
+  if (isSupabaseEnabled()) {
+    const sid = getSessionId();
+    const rows = await sbSelect('cart_items', {
+      select: 'passengers',
+      session_id: `eq.${sid}`,
+    });
+    return rows.reduce((sum, r) => sum + Number(r.passengers || 0), 0);
+  }
   const row = await queryOne('SELECT COALESCE(SUM(passengers), 0) AS total FROM cart_items');
   return Number(row?.total || 0);
+}
+
+async function upsertCartItemSupabase({ itemType, itemKey, title, subtitle, meta, unitPrice, pax, earliestDepUtcMs }) {
+  const sid = getSessionId();
+  const existingRows = await sbSelect('cart_items', {
+    select: 'id,passengers',
+    session_id: `eq.${sid}`,
+    item_key: `eq.${itemKey}`,
+    limit: 1,
+  });
+  const existing = existingRows[0];
+
+  if (existing) {
+    const nextPax = Math.min(9, Number(existing.passengers) + pax);
+    await sbUpdate('cart_items', `id=eq.${existing.id}`, {
+      passengers: nextPax,
+      unit_price: unitPrice,
+      earliest_dep_utc_ms: earliestDepUtcMs,
+      title,
+      subtitle,
+      meta_json: meta,
+    });
+  } else {
+    await sbInsert('cart_items', {
+      session_id: sid,
+      item_type: itemType,
+      item_key: itemKey,
+      title,
+      subtitle,
+      meta_json: meta,
+      unit_price: unitPrice,
+      passengers: pax,
+      earliest_dep_utc_ms: earliestDepUtcMs,
+    });
+  }
 }
 
 export async function addFlightToCart({ tripType, journeyIds, cabin, passengers }) {
@@ -71,6 +141,19 @@ export async function addFlightToCart({ tripType, journeyIds, cabin, passengers 
     airlines: airlinesText,
     depDate: it.legs[0].dep_local_date,
   };
+
+  if (isSupabaseEnabled()) {
+    return upsertCartItemSupabase({
+      itemType: 'flight',
+      itemKey,
+      title,
+      subtitle,
+      meta,
+      unitPrice,
+      pax,
+      earliestDepUtcMs: it.firstDepUtcMs,
+    });
+  }
 
   return runWriteAndPersist((db) => {
     const stmt = db.prepare('SELECT id, passengers FROM cart_items WHERE item_key = ?');
@@ -118,6 +201,19 @@ export async function addTourToCart({ tourId, departureId, passengers }) {
     departureDate: dep.departure_date,
   };
 
+  if (isSupabaseEnabled()) {
+    return upsertCartItemSupabase({
+      itemType: 'tour',
+      itemKey,
+      title,
+      subtitle,
+      meta,
+      unitPrice,
+      pax,
+      earliestDepUtcMs: Number(dep.dep_utc_ms),
+    });
+  }
+
   return runWriteAndPersist((db) => {
     const stmt = db.prepare('SELECT id, passengers FROM cart_items WHERE item_key = ?');
     stmt.bind([itemKey]);
@@ -146,6 +242,12 @@ export async function addTourToCart({ tourId, departureId, passengers }) {
 
 export async function updateCartItemPassengers(cartItemId, passengers) {
   const pax = Math.max(1, Math.min(9, Math.round(Number(passengers) || 1)));
+  if (isSupabaseEnabled()) {
+    const sid = getSessionId();
+    return sbUpdate('cart_items', `id=eq.${Number(cartItemId)}&session_id=eq.${encodeURIComponent(sid)}`, {
+      passengers: pax,
+    });
+  }
   return runWriteAndPersist((db) => {
     const upd = db.prepare('UPDATE cart_items SET passengers = ? WHERE id = ?');
     upd.run([pax, Number(cartItemId)]);
@@ -154,6 +256,10 @@ export async function updateCartItemPassengers(cartItemId, passengers) {
 }
 
 export async function removeCartItem(cartItemId) {
+  if (isSupabaseEnabled()) {
+    const sid = getSessionId();
+    return sbDelete('cart_items', `id=eq.${Number(cartItemId)}&session_id=eq.${encodeURIComponent(sid)}`);
+  }
   return runWriteAndPersist((db) => {
     const del = db.prepare('DELETE FROM cart_items WHERE id = ?');
     del.run([Number(cartItemId)]);
@@ -162,12 +268,26 @@ export async function removeCartItem(cartItemId) {
 }
 
 export async function clearCart() {
+  if (isSupabaseEnabled()) {
+    const sid = getSessionId();
+    return sbDelete('cart_items', `session_id=eq.${encodeURIComponent(sid)}`);
+  }
   return runWriteAndPersist((db) => {
     db.exec('DELETE FROM cart_items;');
   });
 }
 
 export async function getLatestRegistration() {
+  if (isSupabaseEnabled()) {
+    const sid = getSessionId();
+    const regs = await sbSelect('registrations', {
+      select: '*,items:registration_items(*)',
+      session_id: `eq.${sid}`,
+      order: 'id.desc',
+      limit: 1,
+    });
+    return regs[0] || null;
+  }
   const reg = await queryOne('SELECT * FROM registrations ORDER BY id DESC LIMIT 1');
   if (!reg) return null;
   const items = await queryAll(
@@ -188,8 +308,8 @@ function generateRegCode() {
 }
 
 /**
- * Recalculates prices from SQLite, validates expiry, saves non-PII snapshot,
- * clears cart, persists to IndexedDB, and THEN calls EmailJS adapter.
+ * Recalculates prices from database, validates expiry, saves non-PII snapshot,
+ * clears cart, and THEN calls EmailJS adapter.
  */
 export async function submitRegistration(contact) {
   const items = await getCartItems();
@@ -197,7 +317,6 @@ export async function submitRegistration(contact) {
     throw new Error('Giỏ hàng đang trống. Vui lòng chọn chuyến bay hoặc tour trước khi đăng ký.');
   }
 
-  // Authoritative re-verification against SQLite source tables
   const verifiedItems = [];
   for (const item of items) {
     if (item.isExpired) {
@@ -244,7 +363,71 @@ export async function submitRegistration(contact) {
   const regCode = generateRegCode();
   const createdAt = new Date().toISOString();
 
-  // Save non-PII snapshot & clear cart atomically
+  if (isSupabaseEnabled()) {
+    const sid = getSessionId();
+    const createdRegs = await sbInsert('registrations', {
+      session_id: sid,
+      reg_code: regCode,
+      created_at: createdAt,
+      total_passengers: totalPassengers,
+      total_amount: totalAmount,
+      email_mode: 'pending',
+      email_status: 'sending',
+      email_message: 'Đang xử lý gửi xác nhận...',
+    });
+    const regRow = Array.isArray(createdRegs) ? createdRegs[0] : createdRegs;
+    const regId = regRow?.id;
+    if (!regId) {
+      throw new Error('Không thể lưu mã đăng ký lên Supabase.');
+    }
+
+    await sbInsert(
+      'registration_items',
+      verifiedItems.map((vi) => ({
+        registration_id: regId,
+        item_type: vi.itemType,
+        title: vi.title,
+        subtitle: vi.subtitle,
+        unit_price: vi.unitPrice,
+        passengers: vi.passengers,
+        line_total: vi.lineTotal,
+      })),
+      { returnRows: false }
+    );
+
+    await clearCart();
+
+    const emailResult = await sendRegistrationEmail({
+      regCode,
+      contact,
+      items: verifiedItems,
+      totalPassengers,
+      totalAmount,
+      createdAt,
+    });
+
+    // Update email status best-effort (email or status-update error never cancels saved registration)
+    try {
+      await sbUpdate('registrations', `id=eq.${regId}`, {
+        email_mode: emailResult.mode,
+        email_status: emailResult.status,
+        email_message: emailResult.message,
+      });
+    } catch {
+      // Non-fatal if UPDATE policy is not enabled
+    }
+
+    return {
+      regCode,
+      createdAt,
+      totalPassengers,
+      totalAmount,
+      items: verifiedItems,
+      emailResult,
+    };
+  }
+
+  // Local SQLite path
   const regId = await runWriteAndPersist((db) => {
     db.exec('BEGIN TRANSACTION;');
     try {
@@ -278,7 +461,6 @@ export async function submitRegistration(contact) {
     }
   });
 
-  // Trigger EmailJS AFTER snapshot saved successfully
   const emailResult = await sendRegistrationEmail({
     regCode,
     contact,
@@ -288,7 +470,6 @@ export async function submitRegistration(contact) {
     createdAt,
   });
 
-  // Persist email status (non-PII)
   await runWriteAndPersist((db) => {
     const upd = db.prepare(
       'UPDATE registrations SET email_mode = ?, email_status = ?, email_message = ? WHERE id = ?'

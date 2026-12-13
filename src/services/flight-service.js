@@ -1,8 +1,10 @@
 /**
- * Flight search, itinerary assembly, validation, filtering, and sorting against SQLite.
+ * Flight search, itinerary assembly, validation, filtering, and sorting.
+ * Supports Supabase (when SUPABASE_CONFIG.enabled) or local SQLite (sql.js).
  */
 
 import { queryAll, queryOne } from '../db/sqlite-client.js';
+import { isSupabaseEnabled, sbSelect } from '../db/supabase-client.js';
 import {
   getTodayVN,
   parseDateStr,
@@ -17,15 +19,82 @@ export const ALLOWED_CABINS = new Set(['economy', 'business']);
 
 const MIN_LEG_GAP_MS = 90 * 60 * 1000;
 
+const SB_JOURNEY_SELECT =
+  '*,origin:airports!flight_journeys_origin_code_fkey(city,name),' +
+  'dest:airports!flight_journeys_dest_code_fkey(city,name),' +
+  'segments:flight_segments(*,airline:airlines(name,color),' +
+  'origin:airports!flight_segments_origin_code_fkey(city,name),' +
+  'dest:airports!flight_segments_dest_code_fkey(city,name))';
+
+function parseJsonArray(val) {
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'string') {
+    try {
+      const parsed = JSON.parse(val);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function normalizeSupabaseJourney(row) {
+  const segments = (Array.isArray(row.segments) ? row.segments : [])
+    .slice()
+    .sort((a, b) => Number(a.seq) - Number(b.seq))
+    .map((s) => ({
+      ...s,
+      airline_name: s.airline?.name || s.airline_code,
+      airline_color: s.airline?.color || '#334155',
+      origin_city: s.origin?.city || s.origin_code,
+      origin_name: s.origin?.name || s.origin_code,
+      dest_city: s.dest?.city || s.dest_code,
+      dest_name: s.dest?.name || s.dest_code,
+    }));
+
+  return {
+    ...row,
+    origin_city: row.origin?.city || row.origin_code,
+    dest_city: row.dest?.city || row.dest_code,
+    services: parseJsonArray(row.services_json),
+    segments,
+    dayDiff: diffCalendarDays(row.dep_local_date, row.arr_local_date),
+  };
+}
+
 export async function getAirports() {
+  if (isSupabaseEnabled()) {
+    return sbSelect('airports', {
+      select: 'code,city,name,country,utc_offset_min',
+      order: 'country.desc,city.asc',
+    });
+  }
   return queryAll('SELECT code, city, name, country, utc_offset_min FROM airports ORDER BY country DESC, city ASC');
 }
 
 export async function getAirlines() {
+  if (isSupabaseEnabled()) {
+    return sbSelect('airlines', {
+      select: 'code,name,color,short_desc',
+      order: 'name.asc',
+    });
+  }
   return queryAll('SELECT code, name, color, short_desc FROM airlines ORDER BY name ASC');
 }
 
 export async function getSeedDateBounds() {
+  if (isSupabaseEnabled()) {
+    const rows = await sbSelect('seed_meta', {
+      select: 'key,value',
+      key: 'in.(seed_date_vn,max_date_vn)',
+    });
+    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    return {
+      minDate: map.seed_date_vn || getTodayVN(),
+      maxDate: map.max_date_vn || getTodayVN(),
+    };
+  }
   const rows = await queryAll("SELECT key, value FROM seed_meta WHERE key IN ('seed_date_vn', 'max_date_vn')");
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return {
@@ -59,15 +128,9 @@ async function attachSegmentsToJourneys(journeys) {
 
   return journeys.map((j) => {
     const segments = segMap.get(j.id) || [];
-    let services = [];
-    try {
-      services = JSON.parse(j.services_json || '[]');
-    } catch {
-      services = [];
-    }
     return {
       ...j,
-      services,
+      services: parseJsonArray(j.services_json),
       segments,
       dayDiff: diffCalendarDays(j.dep_local_date, j.arr_local_date),
     };
@@ -75,6 +138,17 @@ async function attachSegmentsToJourneys(journeys) {
 }
 
 async function fetchJourneysForLeg(origin, dest, date, nowMs) {
+  if (isSupabaseEnabled()) {
+    const rows = await sbSelect('flight_journeys', {
+      select: SB_JOURNEY_SELECT,
+      origin_code: `eq.${origin}`,
+      dest_code: `eq.${dest}`,
+      dep_local_date: `eq.${date}`,
+      dep_utc_ms: `gt.${nowMs}`,
+      order: 'dep_utc_ms.asc',
+    });
+    return rows.map(normalizeSupabaseJourney);
+  }
   const rows = await queryAll(
     `SELECT fj.*, ao.city AS origin_city, ad.city AS dest_city
      FROM flight_journeys fj
@@ -142,17 +216,28 @@ export async function searchItineraries(criteria) {
   if (criteria.mode === 'browse') {
     const startDate = todayVN;
     const endDate = bounds.maxDate < startDate ? startDate : bounds.maxDate;
-    const rows = await queryAll(
-      `SELECT fj.*, ao.city AS origin_city, ad.city AS dest_city
-       FROM flight_journeys fj
-       JOIN airports ao ON ao.code = fj.origin_code
-       JOIN airports ad ON ad.code = fj.dest_code
-       WHERE fj.dep_local_date >= ? AND fj.dep_local_date <= ? AND fj.dep_utc_ms > ?
-       ORDER BY fj.dep_local_date ASC, fj.economy_price ASC, fj.dep_utc_ms ASC
-       LIMIT 80`,
-      [startDate, endDate, nowMs]
-    );
-    const enriched = await attachSegmentsToJourneys(rows);
+    let enriched;
+    if (isSupabaseEnabled()) {
+      const rows = await sbSelect('flight_journeys', {
+        select: SB_JOURNEY_SELECT,
+        and: `(dep_local_date.gte.${startDate},dep_local_date.lte.${endDate},dep_utc_ms.gt.${nowMs})`,
+        order: 'dep_local_date.asc,economy_price.asc,dep_utc_ms.asc',
+        limit: 80,
+      });
+      enriched = rows.map(normalizeSupabaseJourney);
+    } else {
+      const rows = await queryAll(
+        `SELECT fj.*, ao.city AS origin_city, ad.city AS dest_city
+         FROM flight_journeys fj
+         JOIN airports ao ON ao.code = fj.origin_code
+         JOIN airports ad ON ad.code = fj.dest_code
+         WHERE fj.dep_local_date >= ? AND fj.dep_local_date <= ? AND fj.dep_utc_ms > ?
+         ORDER BY fj.dep_local_date ASC, fj.economy_price ASC, fj.dep_utc_ms ASC
+         LIMIT 80`,
+        [startDate, endDate, nowMs]
+      );
+      enriched = await attachSegmentsToJourneys(rows);
+    }
     return {
       ok: true,
       outOfRange: false,
@@ -172,7 +257,6 @@ export async function searchItineraries(criteria) {
     return { ok: false, error: 'Số lượng chặng bay không hợp lệ.', bounds, itineraries: [] };
   }
 
-  // Validate each leg
   for (let i = 0; i < legsInput.length; i++) {
     const leg = legsInput[i];
     if (!leg.from || !leg.to || leg.from === leg.to) {
@@ -207,14 +291,12 @@ export async function searchItineraries(criteria) {
     }
   }
 
-  // Fetch per-leg journey lists
   const legCandidates = [];
   for (const leg of legsInput) {
     const journeys = await fetchJourneysForLeg(leg.from, leg.to, leg.date, nowMs);
     legCandidates.push(journeys);
   }
 
-  // Assemble valid chronological combinations
   let combos = legCandidates[0].map((j) => [j]);
   for (let idx = 1; idx < legCandidates.length; idx++) {
     const nextCandidates = legCandidates[idx];
@@ -228,7 +310,6 @@ export async function searchItineraries(criteria) {
       }
     }
     combos = nextCombos;
-    // Cap raw Cartesian expansion defensively for multi-city
     if (combos.length > 250) {
       combos = combos.slice(0, 250);
     }
@@ -300,7 +381,7 @@ export function filterAndSortItineraries(itineraries, rawFilters = {}) {
 }
 
 /**
- * Loads and strictly validates an itinerary by ordered journey IDs from SQLite.
+ * Loads and strictly validates an itinerary by ordered journey IDs.
  */
 export async function loadAndValidateItineraryByIds(tripType, journeyIds) {
   if (!ALLOWED_TRIP_TYPES.has(tripType)) {
@@ -317,17 +398,28 @@ export async function loadAndValidateItineraryByIds(tripType, journeyIds) {
     return { ok: false, error: 'Số lượng chặng bay không khớp với loại hành trình đã chọn.' };
   }
 
-  const placeholders = journeyIds.map(() => '?').join(',');
-  const rows = await queryAll(
-    `SELECT fj.*, ao.city AS origin_city, ad.city AS dest_city
-     FROM flight_journeys fj
-     JOIN airports ao ON ao.code = fj.origin_code
-     JOIN airports ad ON ad.code = fj.dest_code
-     WHERE fj.id IN (${placeholders})`,
-    journeyIds
-  );
+  let enrichedList;
+  if (isSupabaseEnabled()) {
+    const quotedIds = journeyIds.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+    const rows = await sbSelect('flight_journeys', {
+      select: SB_JOURNEY_SELECT,
+      id: `in.(${quotedIds})`,
+    });
+    enrichedList = rows.map(normalizeSupabaseJourney);
+  } else {
+    const placeholders = journeyIds.map(() => '?').join(',');
+    const rows = await queryAll(
+      `SELECT fj.*, ao.city AS origin_city, ad.city AS dest_city
+       FROM flight_journeys fj
+       JOIN airports ao ON ao.code = fj.origin_code
+       JOIN airports ad ON ad.code = fj.dest_code
+       WHERE fj.id IN (${placeholders})`,
+      journeyIds
+    );
+    enrichedList = await attachSegmentsToJourneys(rows);
+  }
 
-  const byId = new Map(rows.map((r) => [r.id, r]));
+  const byId = new Map(enrichedList.map((r) => [r.id, r]));
   const ordered = [];
   for (const id of journeyIds) {
     const row = byId.get(id);
@@ -354,13 +446,16 @@ export async function loadAndValidateItineraryByIds(tripType, journeyIds) {
     }
   }
 
-  const enriched = await attachSegmentsToJourneys(ordered);
   return {
     ok: true,
-    itinerary: buildItineraryRecord(tripType, enriched),
+    itinerary: buildItineraryRecord(tripType, ordered),
   };
 }
 
 export async function getAirportByCode(code) {
+  if (isSupabaseEnabled()) {
+    const rows = await sbSelect('airports', { select: '*', code: `eq.${code}`, limit: 1 });
+    return rows[0] || null;
+  }
   return queryOne('SELECT * FROM airports WHERE code = ?', [code]);
 }
