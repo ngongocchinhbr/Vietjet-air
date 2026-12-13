@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chi tiết chuyến bay — Vietjet Travel Demo</title>
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/pages.css">
+</head>
+<body>
+  <div id="demo-topbar"></div>
+  <header id="site-header" class="site-header"></header>
+
+  <main>
+    <div class="container">
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="index.html">Trang chủ</a>
+        <span aria-hidden="true">/</span>
+        <a id="breadcrumb-flights-link" href="flights.html">Chuyến bay</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Chi tiết hành trình</span>
+      </nav>
+      <div id="flight-detail-root"></div>
+    </div>
+  </main>
+
+  <footer id="site-footer" class="site-footer"></footer>
+  <script type="module" src="src/pages/flight-detail.js"></script>
+</body>
+</html>

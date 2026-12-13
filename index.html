@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vietjet Travel Demo — Khám phá hành trình của bạn</title>
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/pages.css">
+</head>
+<body>
+  <div id="demo-topbar"></div>
+  <header id="site-header" class="site-header"></header>
+
+  <main>
+    <section class="hero-section">
+      <div class="container">
+        <div class="hero-grid">
+          <div>
+            <h1 class="hero-title">Khám phá hành trình của bạn</h1>
+            <p class="hero-subtitle">
+              Tìm kiếm chuyến bay nội địa, quốc tế và các tour du lịch trọn gói minh họa. Dữ liệu giả lập chạy trực tiếp trên SQLite trình duyệt.
+            </p>
+          </div>
+          <div class="hero-media">
+            <img src="images/images/vietjet-may-bay.jpg" alt="Hình minh họa tàu bay du lịch Vietjet Demo">
+          </div>
+        </div>
+
+        <div class="search-panel" id="home-search-panel">
+          <form id="home-search-form" novalidate>
+            <div class="trip-radios" role="radiogroup" aria-label="Loại hành trình">
+              <label class="radio-pill">
+                <input type="radio" name="trip" value="oneway" checked>
+                <span>Vé một chiều</span>
+              </label>
+              <label class="radio-pill">
+                <input type="radio" name="trip" value="roundtrip">
+                <span>Vé khứ hồi</span>
+              </label>
+            </div>
+
+            <div class="search-row-home">
+              <div class="field">
+                <label class="field-label" for="home-from">Điểm xuất phát</label>
+                <select id="home-from" name="from" class="select" required></select>
+                <span class="field-error" id="err-home-from"></span>
+              </div>
+
+              <button type="button" id="home-swap-btn" class="swap-btn" aria-label="Đổi điểm xuất phát và điểm đến" title="Đổi chiều">⇄</button>
+
+              <div class="field">
+                <label class="field-label" for="home-to">Điểm đến</label>
+                <select id="home-to" name="to" class="select" required></select>
+                <span class="field-error" id="err-home-to"></span>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="home-depart">Ngày đi</label>
+                <input type="date" id="home-depart" name="depart" class="input" required>
+                <span class="field-error" id="err-home-depart"></span>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="home-return">Ngày về</label>
+                <input type="date" id="home-return" name="return" class="input" disabled>
+                <span class="field-error" id="err-home-return"></span>
+              </div>
+
+              <div class="field">
+                <span class="field-label sr-only">Thực hiện tìm kiếm</span>
+                <button type="submit" class="btn btn-primary btn-lg" id="home-submit-btn">Tìm chuyến bay</button>
+              </div>
+            </div>
+
+            <div id="home-form-alert" class="form-error-banner" hidden></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" aria-labelledby="featured-tours-heading">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2 id="featured-tours-heading" class="section-title">Tour du lịch nổi bật</h2>
+            <p class="section-desc">8 hành trình đặc sắc có lịch khởi hành sắp tới (giá minh họa cho 1 khách).</p>
+          </div>
+          <a href="tours.html" class="btn btn-outline-primary">Xem tất cả tour</a>
+        </div>
+        <div id="home-tours-container"></div>
+      </div>
+    </section>
+
+    <section class="page-section" style="background: var(--color-bg-subtle); border-top: 1px solid var(--color-border);" aria-labelledby="airlines-heading">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2 id="airlines-heading" class="section-title">Hãng hàng không đối tác minh họa</h2>
+            <p class="section-desc">Chọn một hãng để xem nhanh các chuyến bay một chiều sắp tới.</p>
+          </div>
+          <a href="flights.html" class="btn btn-secondary">Xem tất cả chuyến bay</a>
+        </div>
+        <div id="home-airlines-container"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="site-footer" class="site-footer"></footer>
+  <script type="module" src="src/pages/home.js"></script>
+</body>
+</html>

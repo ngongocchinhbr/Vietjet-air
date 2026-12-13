@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400" role="img" aria-label="Seoul - Nami">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ec4899"/>
+      <stop offset="62%" stop-color="#fde68a"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#be185d"/>
+      <stop offset="100%" stop-color="#ec4899"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="400" fill="url(#sky)"/>
+  <circle cx="485" cy="92" r="46" fill="#fff7ed" opacity="0.92"/>
+  <circle cx="485" cy="92" r="64" fill="#fff7ed" opacity="0.24"/>
+  <path d="M0 250 Q150 205 310 245 T600 230 L600 400 L0 400 Z" fill="url(#sea)" opacity="0.9"/>
+  <path d="M0 285 Q180 255 360 290 T600 278 L600 400 L0 400 Z" fill="#be185d" opacity="0.55"/>
+  <path d="M40 260 Q140 165 245 258 Z" fill="#1e293b" opacity="0.22"/>
+  <path d="M210 262 Q330 145 450 262 Z" fill="#0f172a" opacity="0.28"/>
+  <g fill="#ffffff" opacity="0.88">
+    <ellipse cx="120" cy="82" rx="44" ry="15"/>
+    <ellipse cx="148" cy="76" rx="28" ry="14"/>
+    <ellipse cx="320" cy="64" rx="36" ry="12"/>
+  </g>
+  <rect x="24" y="294" width="552" height="82" rx="14" fill="#0f172a" fill-opacity="0.72"/>
+  <rect x="38" y="308" width="6" height="54" rx="3" fill="#ee1d23"/>
+  <text x="58" y="334" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Seoul - Nami</text>
+  <text x="58" y="360" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="15" font-weight="500" fill="#e2e8f0">Xứ Sở Kim Chi</text>
+  <rect x="444" y="318" width="114" height="32" rx="16" fill="#ee1d23"/>
+  <text x="501" y="339" text-anchor="middle" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#ffffff">TOUR DEMO</text>
+</svg>
